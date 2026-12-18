@@ -3,6 +3,7 @@ package date.shiverlight.nothinghappened
 import date.shiverlight.nothinghappened.core.domain.EventRules
 import date.shiverlight.nothinghappened.core.model.*
 import kotlinx.serialization.json.Json
+import date.shiverlight.nothinghappened.visualengine.OrganicMath
 import date.shiverlight.nothinghappened.visualengine.outlinePoints
 import org.junit.Assert.*
 import org.junit.Test
@@ -35,8 +36,24 @@ class EventRulesTest {
     }
     @Test fun fixedOrganicRadius() {
         val first = outlinePoints(123, 2, 0.0).first()
-        assertEquals(63 + 50.15916380783705, first.first, 0.000001)
+        assertEquals(63 + 50.03533125344069, first.first, 0.000001)
         assertEquals(63.0, first.second, 0.000001)
+    }
+    @Test fun organicMathAndTransientEffects() {
+        assertEquals(49.0, OrganicMath.radius(0.0, 0, 0.0, active = false), 0.000001)
+        assertEquals(49.0, OrganicMath.radius(1.0, 123, 0.0, active = false), 0.000001)
+        assertEquals(49.65, OrganicMath.radius(0.0, 0, Math.PI / 1.4, active = false), 0.000001)
+        assertEquals(49.0, OrganicMath.radius(0.0, 0, 0.0, reduceMotion = true), 0.000001)
+        assertEquals(0.0, OrganicMath.entryTurbulence(0.0), 0.000001)
+        assertEquals(1.0, OrganicMath.entryTurbulence(1.2), 0.000001)
+        assertEquals(0.0, OrganicMath.settlementDisplacement(1.0, true), 0.000001)
+        assertEquals(0.0, OrganicMath.settlementDisplacement(1.0, false), 0.000001)
+        assertEquals(3, OrganicMath.radii.size)
+        val angle = 123 * 0.01 + 2 * 2.39996
+        val base = OrganicMath.radius(angle, 123, 0.0)
+        assertEquals(base, OrganicMath.radius(angle, 123, 0.0, rippleElapsed = 0.0, rippleCount = 2), 0.000001)
+        assertEquals(base + 3.5, OrganicMath.radius(angle, 123, 0.0, rippleElapsed = 0.8, rippleCount = 2), 0.000001)
+        assertEquals(base, OrganicMath.radius(angle, 123, 0.0, rippleElapsed = 1.6, rippleCount = 2), 0.000001)
     }
     @Test fun sharedFixtureDecodesWithStableSeed() {
         val file = File("../../shared/fixtures/events.json")

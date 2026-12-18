@@ -35,6 +35,8 @@ import date.shiverlight.nothinghappened.core.EventViewModel
 import date.shiverlight.nothinghappened.core.model.*
 import date.shiverlight.nothinghappened.designsystem.*
 import date.shiverlight.nothinghappened.visualengine.OrganicCircle
+import date.shiverlight.nothinghappened.visualengine.OrganicMath
+import date.shiverlight.nothinghappened.visualengine.CircleRipple
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -61,6 +63,17 @@ private fun duration(seconds: Long) = when {
     var selectedId by rememberSaveable { mutableStateOf("") }
     var activeIndex by rememberSaveable { mutableIntStateOf(0) }
     var settlement by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
+    var entryStarts by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var ripples by remember { mutableStateOf<Map<String, CircleRipple>>(emptyMap()) }
+    var pendingRipple by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    LaunchedEffect(page, pendingRipple) {
+        val signal = pendingRipple
+        if (page == "happening" && signal != null) {
+            withFrameNanos { }
+            ripples = ripples + (signal.first to CircleRipple(System.nanoTime(), signal.second))
+            pendingRipple = null
+        }
+    }
     val active = events.filter { it.status == EventStatus.happening }.sortedBy { it.createdAt }
     val selected = events.find { it.id == selectedId }
     fun back() { page = when (page) { "detail" -> "history"; "create", "history", "settings", "happening" -> "home"; "resolve", "change" -> "happening"; "edit" -> "detail"; "retrospective" -> "create"; else -> "home" } }
@@ -69,19 +82,19 @@ private fun duration(seconds: Long) = when {
         text = { Text(error ?: "", fontFamily = Serif) }, confirmButton = { TextButton(onClick = vm::retryLoad) { Text("重试") }; TextButton(onClick = vm::clearError) { Text("好") } },
         containerColor = Paper.background, shape = RectangleShape)
     when (page) {
-        "home" -> HomeScreen(active, activeIndex, onSelect = { activeIndex = it }, create = { page = "create" },
+        "home" -> HomeScreen(active, activeIndex, entryStarts, ripples, onSelect = { activeIndex = it }, create = { page = "create" },
             open = { selectedId = it; page = "happening" }, history = { page = "history" }, settings = { page = "settings" },
             retrospective = { page = "retrospective" }, resolve = { selectedId = it; page = "resolve" },
-            quickCreate = { vm.create("") })
+            quickCreate = { if (vm.create("")) vm.events.value.lastOrNull()?.id?.let { entryStarts = entryStarts + (it to System.nanoTime()) } })
         "create" -> InputScreen("有事发生", "Something happened.", "有什么事情发生了？", "让它发生", back = ::back,
-            secondary = "已经过去了" to { page = "retrospective" }, save = { if (vm.create(it)) page = "home" })
+            secondary = "已经过去了" to { page = "retrospective" }, save = { if (vm.create(it)) { vm.events.value.lastOrNull()?.id?.let { id -> entryStarts = entryStarts + (id to System.nanoTime()) }; page = "home" } })
         "retrospective" -> RetrospectiveScreen(back = ::back) { initial, text, final, status, date, precision ->
             if (vm.retrospective(initial, text, final, status, date, precision)) page = "home"
         }
-        "happening" -> if (selected != null) HappeningScreen(selected, back = ::back,
+        "happening" -> if (selected != null) HappeningScreen(selected, entryStarts, ripples, back = ::back,
             change = { page = "change" }, resolve = { page = "resolve" }) else LaunchedEffect(selectedId) { page = "home" }
         "change" -> InputScreen("继续记录", "A moment in between.", "此刻发生了什么？（可留空）", "记下此刻", back = ::back,
-            save = { if (vm.change(selectedId, it)) page = "happening" })
+            save = { if (vm.change(selectedId, it)) { pendingRipple = selectedId to (vm.events.value.find { event -> event.id == selectedId }?.changes?.size ?: 0); page = "happening" } })
         "resolve" -> ResolveScreen(back = ::back) { status, final ->
             val wasLast = active.size == 1
             val seed = selected?.visualSeed
@@ -119,7 +132,7 @@ private fun duration(seconds: Long) = when {
 @Composable private fun Rule() { Spacer(Modifier.height(1.dp).fillMaxWidth().background(Paper.divider)) }
 
 @OptIn(ExperimentalFoundationApi::class)
-@Composable private fun HomeScreen(active: List<LifeEvent>, selectedIndex: Int, onSelect: (Int) -> Unit,
+@Composable private fun HomeScreen(active: List<LifeEvent>, selectedIndex: Int, entryStarts: Map<String, Long>, ripples: Map<String, CircleRipple>, onSelect: (Int) -> Unit,
                                   create: () -> Unit, open: (String) -> Unit, history: () -> Unit,
                                   settings: () -> Unit, retrospective: () -> Unit, resolve: (String) -> Unit,
                                   quickCreate: () -> Unit) {
@@ -151,7 +164,8 @@ private fun duration(seconds: Long) = when {
             onClick = { if (current == null) create() else open(current.id) },
             onLongClick = { if (current == null) quickCreate() }
         ).pointerInput(current?.id) { if (current != null) detectTransformGestures { _, _, zoom, _ -> if (zoom < 0.72f) resolve(current.id) } }, horizontalAlignment = Alignment.CenterHorizontally) {
-            OrganicCircle(active.map { it.visualSeed }, active.map { it.changes.size })
+            val outlines = if (current == null) emptyList() else listOf(current) + active.filter { it.id != current.id }.take(2)
+            OrganicCircle(outlines.map { it.visualSeed }, outlines.map { it.id }, entryStarts, ripples)
             Spacer(Modifier.height(19.dp))
             QuietText(if (current == null) "无 事 发 生" else "正 在 发 生", 27)
             Spacer(Modifier.height(16.dp))
@@ -194,9 +208,9 @@ private fun duration(seconds: Long) = when {
     }
 }
 
-@Composable private fun HappeningScreen(event: LifeEvent, back: () -> Unit, change: () -> Unit, resolve: () -> Unit) {
+@Composable private fun HappeningScreen(event: LifeEvent, entryStarts: Map<String, Long>, ripples: Map<String, CircleRipple>, back: () -> Unit, change: () -> Unit, resolve: () -> Unit) {
     PageFrame("正在发生", back = back) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { OrganicCircle(listOf(event.visualSeed), listOf(event.changes.size),
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { OrganicCircle(listOf(event.visualSeed), listOf(event.id), entryStarts, ripples,
             Modifier.pointerInput(event.id) { detectTransformGestures { _, _, zoom, _ -> if (zoom < 0.72f) resolve() } }) }
         QuietText(elapsed(event), 12, Paper.faint, Modifier.padding(top = 18.dp))
         event.description?.let { QuietText(it, 17, modifier = Modifier.padding(top = 20.dp)) }
@@ -353,7 +367,7 @@ private fun duration(seconds: Long) = when {
             QuietText("编辑", 14, modifier = Modifier.clickable(onClick = edit))
         }
         QuietText(if (event.timePrecision == TimePrecision.unknown) "发生时间不确定" else dateLabel(event.displayDate()), 13, Paper.muted, Modifier.padding(top = 30.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { OrganicCircle(listOf(event.visualSeed), listOf(event.changes.size)) }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { OrganicCircle(listOf(event.visualSeed)) }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(26.dp)) {
             event.initialState?.let { DetailSection("起初", it) }
             event.description?.let { DetailSection("发生了什么", it) }
@@ -434,7 +448,7 @@ private fun duration(seconds: Long) = when {
         animationSpec = androidx.compose.animation.core.tween(2400), label = "settlement")
     Column(Modifier.fillMaxSize().background(Paper.background).windowInsetsPadding(WindowInsets.safeDrawing),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        OrganicCircle(listOf(seed), turbulence = 1f - progress, displacement = if (changed) 5f * progress else 0f)
+        OrganicCircle(listOf(seed), turbulence = 1f - progress, displacement = OrganicMath.settlementDisplacement(progress.toDouble(), changed).toFloat())
         Spacer(Modifier.height(19.dp))
         QuietText("无 事 发 生", 27, modifier = Modifier.graphicsLayer(alpha = progress))
         Text("Nothing happened.", Modifier.graphicsLayer(alpha = progress).padding(top = 16.dp), fontFamily = Serif, fontStyle = FontStyle.Italic, fontSize = 15.sp, color = Paper.muted)

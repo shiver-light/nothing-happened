@@ -26,9 +26,22 @@ final class EventStateMachineTests: XCTestCase {
         XCTAssertNil(dated.duration)
     }
 
-    func testFixedOrganicRadius() {
-        XCTAssertEqual(OrganicMath.radius(angle: 0, seed: 123, changes: 2, time: 0), 50.15916380783705, accuracy: 0.000001)
-        XCTAssertEqual(OrganicMath.radius(angle: 0, seed: 0, changes: 0, time: 0), 49, accuracy: 0.000001)
+    func testOrganicMathAndTransientEffects() {
+        XCTAssertEqual(OrganicMath.radius(angle: 0, seed: 123, time: 0), 50.03533125344069, accuracy: 0.000001)
+        XCTAssertEqual(OrganicMath.radius(angle: 0, seed: 0, time: 0, active: false), 49, accuracy: 0.000001)
+        XCTAssertEqual(OrganicMath.radius(angle: 1, seed: 123, time: 0, active: false), 49, accuracy: 0.000001)
+        XCTAssertEqual(OrganicMath.radius(angle: 0, seed: 0, time: .pi / 1.4, active: false), 49.65, accuracy: 0.000001)
+        XCTAssertEqual(OrganicMath.radius(angle: 0, seed: 0, time: 0, active: true, reduceMotion: true), 49, accuracy: 0.000001)
+        XCTAssertEqual(OrganicMath.entryTurbulence(elapsed: 0), 0)
+        XCTAssertEqual(OrganicMath.entryTurbulence(elapsed: 1.2), 1)
+        XCTAssertEqual(OrganicMath.settlementDisplacement(progress: 1, changed: true), 0, accuracy: 0.000001)
+        XCTAssertEqual(OrganicMath.settlementDisplacement(progress: 1, changed: false), 0)
+        XCTAssertEqual(OrganicMath.outlineRadii.count, 3)
+        let angle = 123.0 * 0.01 + 2 * 2.39996
+        let base = OrganicMath.radius(angle: angle, seed: 123, time: 0)
+        XCTAssertEqual(OrganicMath.radius(angle: angle, seed: 123, time: 0, rippleElapsed: 0, rippleCount: 2), base, accuracy: 0.000001)
+        XCTAssertEqual(OrganicMath.radius(angle: angle, seed: 123, time: 0, rippleElapsed: 0.8, rippleCount: 2), base + 3.5, accuracy: 0.000001)
+        XCTAssertEqual(OrganicMath.radius(angle: angle, seed: 123, time: 0, rippleElapsed: 1.6, rippleCount: 2), base, accuracy: 0.000001)
     }
 
     func testLegacyMigrationAndCorruptionProtection() throws {

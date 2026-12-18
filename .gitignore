@@ -4,6 +4,7 @@ xcuserdata/
 DerivedData/
 .build/
 .gradle/
+.kotlin/
 .idea/
 **/build/
 android/local.properties

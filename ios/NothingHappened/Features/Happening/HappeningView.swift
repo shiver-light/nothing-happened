@@ -2,13 +2,16 @@ import SwiftUI
 
 struct HappeningView: View {
     var event: LifeEvent
+    var entryStarts: [UUID: Date] = [:]
+    var ripples: [UUID: CircleRipple] = [:]
+    var circlePaused = false
     var back: () -> Void
     var add: () -> Void
     var resolve: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
             BackButton(action: back)
-            HStack { Spacer(); OrganicCircle(seeds: [event.visualSeed], changes: event.changes.count)
+            HStack { Spacer(); OrganicCircle(seeds: [event.visualSeed], eventIDs: [event.id], paused: circlePaused, entryStarts: entryStarts, ripples: ripples)
                 .simultaneousGesture(MagnificationGesture().onEnded { if $0 < 0.72 { resolve() } }); Spacer() }
             Text("正在发生").font(serif(27))
             TimelineView(.periodic(from: .now, by: 60)) { context in

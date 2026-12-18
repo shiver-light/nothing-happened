@@ -3,12 +3,20 @@ import SwiftUI
 struct HomeView: View {
     @EnvironmentObject private var store: EventStore
     @State private var selectedActive = 0
+    var entryStarts: [UUID: Date] = [:]
+    var ripples: [UUID: CircleRipple] = [:]
+    var quickCreate: () -> Void
+    var circlePaused = false
     var create: () -> Void
     var retrospective: () -> Void
     var open: (UUID) -> Void
     var resolve: (UUID) -> Void
     var history: () -> Void
     var settings: () -> Void
+
+    private func ordered(_ active: [LifeEvent], selected index: Int) -> [LifeEvent] {
+        [active[index]] + active.enumerated().filter { $0.offset != index }.map(\.element).prefix(2)
+    }
 
     var body: some View {
         VStack {
@@ -29,20 +37,22 @@ struct HomeView: View {
             if store.active.isEmpty {
                 Button { create() } label: {
                     VStack(spacing: 19) {
-                        OrganicCircle()
+                        OrganicCircle(paused: circlePaused)
                         Text("无 事 发 生").font(serif(27)).tracking(4)
                         Text("Nothing happened.").font(serif(15)).italic().foregroundStyle(Palette.muted)
                     }
                 }
                 .buttonStyle(.plain)
-                .highPriorityGesture(LongPressGesture(minimumDuration: 0.7).onEnded { _ in store.create("") })
+                .highPriorityGesture(LongPressGesture(minimumDuration: 0.7).onEnded { _ in quickCreate() })
             } else {
                 let active = store.active
                 let index = min(selectedActive, active.count - 1)
                 let event = active[index]
                 Button { open(event.id) } label: {
                     VStack(spacing: 16) {
-                        OrganicCircle(seeds: active.map(\.visualSeed), changeCounts: active.map { $0.changes.count })
+                        OrganicCircle(seeds: ordered(active, selected: index).map(\.visualSeed),
+                                      eventIDs: ordered(active, selected: index).map(\.id), paused: circlePaused,
+                                      entryStarts: entryStarts, ripples: ripples)
                         Text("正 在 发 生").font(serif(27)).tracking(4)
                         Text("Happening.").font(serif(15)).italic().foregroundStyle(Palette.muted)
                         TimelineView(.periodic(from: .now, by: 60)) { context in

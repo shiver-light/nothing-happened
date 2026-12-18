@@ -1,7 +1,12 @@
 {
-  "circle": {"size": 126, "radius": 49, "segments": 160, "strokeWidth": 0.9, "fps": 24,
-    "breathAmplitude": 0.8, "breathFrequency": 0.8, "primaryAmplitude": 2.5,
-    "secondaryAmplitude": 1.4, "changeIncrement": 0.25, "maxChanges": 6,
-    "secondaryOpacity": 0.48, "maxOutlines": 8},
-  "settlement": {"durationMs": 2400, "changedDisplacement": 5}
+  "circle": {"size": 126, "radius": 49, "segments": 160, "strokeWidth": 0.9, "maxOutlines": 3},
+  "breath": {"amplitude": 0.65, "frequency": 0.7, "fps": 12},
+  "disturbance": {"primaryAmplitude": 2.2, "secondaryAmplitude": 1.1, "primarySpeed": 0.24, "secondarySpeed": 0.17, "intensityBase": 0.75, "intensityAmplitude": 0.25, "intensityFrequency": 0.37, "entryDurationMs": 1200, "fps": 24},
+  "ripple": {"durationMs": 1600, "amplitude": 3.5, "power": 8, "angleStep": 2.39996},
+  "settlement": {"durationMs": 2400, "changedDisplacement": 2.5},
+  "outlines": [
+    {"radius": 49, "opacity": 1.0, "offsetX": 0, "offsetY": 0},
+    {"radius": 50, "opacity": 0.38, "offsetX": 2, "offsetY": -1},
+    {"radius": 51, "opacity": 0.20, "offsetX": 4, "offsetY": -2}
+  ]
 }
