@@ -6,6 +6,7 @@ import Combine
     @Published var errorMessage: String?
     private let repository: JSONEventRepository
     private var loadFailed = false
+    var canRetryLoad: Bool { loadFailed }
 
     init(fileURL: URL? = nil) {
         repository = JSONEventRepository(fileURL: fileURL)
@@ -19,7 +20,10 @@ import Combine
     }
 
     var active: [LifeEvent] { events.filter { $0.status == .happening }.sorted { $0.createdAt < $1.createdAt } }
-    @discardableResult func create(_ text: String) -> Bool { commit(events + [EventStateMachine.createRealtime(text: text)]) }
+    @discardableResult func create(_ text: String) -> UUID? {
+        let event = EventStateMachine.createRealtime(text: text)
+        return commit(events + [event]) ? event.id : nil
+    }
     @discardableResult func createRetrospective(initial: String, description: String, final: String,
                                                status: EventStatus, date: Date?, precision: TimePrecision) -> Bool {
         do { return commit(events + [try EventStateMachine.createRetrospective(initial: initial, description: description, final: final, status: status, date: date, precision: precision)]) }

@@ -60,7 +60,10 @@ enum EventStateMachine {
 
     static func validate(_ event: LifeEvent) throws {
         if event.status == .happening && event.endedAt != nil { throw EventRuleError.invalidTransition }
-        if event.timePrecision == .unknown && (event.startedAt != nil || event.localDate != nil) { throw EventRuleError.invalidTime }
+        if event.timePrecision == .unknown && (event.startedAt != nil || event.endedAt != nil || event.localDate != nil) { throw EventRuleError.invalidTime }
+        if event.timePrecision != .unknown && event.startedAt == nil { throw EventRuleError.invalidTime }
+        if event.timePrecision == .dateOnly && event.localDate == nil { throw EventRuleError.invalidTime }
+        if event.timePrecision != .dateOnly && event.localDate != nil { throw EventRuleError.invalidTime }
         if let start = event.startedAt, let end = event.endedAt, end < start { throw EventRuleError.invalidTime }
         if event.captureMode == .retrospective && event.status == .happening { throw EventRuleError.invalidStatus }
     }

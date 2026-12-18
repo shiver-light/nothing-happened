@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -61,7 +63,7 @@ private fun duration(seconds: Long) = when {
     val error by vm.error.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf("home") }
     var selectedId by rememberSaveable { mutableStateOf("") }
-    var activeIndex by rememberSaveable { mutableIntStateOf(0) }
+    var activeId by rememberSaveable { mutableStateOf("") }
     var settlement by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
     var entryStarts by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var ripples by remember { mutableStateOf<Map<String, CircleRipple>>(emptyMap()) }
@@ -76,36 +78,44 @@ private fun duration(seconds: Long) = when {
     }
     val active = events.filter { it.status == EventStatus.happening }.sortedBy { it.createdAt }
     val selected = events.find { it.id == selectedId }
+    val homeSelected = active.find { it.id == activeId } ?: active.lastOrNull()
+    LaunchedEffect(active.map { it.id }) { activeId = homeSelected?.id ?: "" }
     fun back() { page = when (page) { "detail" -> "history"; "create", "history", "settings", "happening" -> "home"; "resolve", "change" -> "happening"; "edit" -> "detail"; "retrospective" -> "create"; else -> "home" } }
     BackHandler(page != "home") { back() }
     if (error != null) AlertDialog(onDismissRequest = vm::clearError, title = { Text("请稍后重试", fontFamily = Serif) },
-        text = { Text(error ?: "", fontFamily = Serif) }, confirmButton = { TextButton(onClick = vm::retryLoad) { Text("重试") }; TextButton(onClick = vm::clearError) { Text("好") } },
+        text = { Text(error ?: "", fontFamily = Serif) }, confirmButton = { if (vm.canRetryLoad) TextButton(onClick = vm::retryLoad) { Text("重新读取") }; TextButton(onClick = vm::clearError) { Text("好") } },
         containerColor = Paper.background, shape = RectangleShape)
     when (page) {
-        "home" -> HomeScreen(active, activeIndex, entryStarts, ripples, onSelect = { activeIndex = it }, create = { page = "create" },
+        "home" -> HomeScreen(active, homeSelected?.id, entryStarts, ripples, onSelect = { activeId = it }, create = { page = "create" },
             open = { selectedId = it; page = "happening" }, history = { page = "history" }, settings = { page = "settings" },
             retrospective = { page = "retrospective" }, resolve = { selectedId = it; page = "resolve" },
-            quickCreate = { if (vm.create("")) vm.events.value.lastOrNull()?.id?.let { entryStarts = entryStarts + (it to System.nanoTime()) } })
+            quickCreate = { vm.create("")?.let { activeId = it; entryStarts = entryStarts + (it to System.nanoTime()) } })
         "create" -> InputScreen("有事发生", "Something happened.", "有什么事情发生了？", "让它发生", back = ::back,
-            secondary = "已经过去了" to { page = "retrospective" }, save = { if (vm.create(it)) { vm.events.value.lastOrNull()?.id?.let { id -> entryStarts = entryStarts + (id to System.nanoTime()) }; page = "home" } })
+            secondary = "已经过去了" to { page = "retrospective" }, save = { vm.create(it)?.let { id -> activeId = id; entryStarts = entryStarts + (id to System.nanoTime()); page = "home"; true } ?: false })
         "retrospective" -> RetrospectiveScreen(back = ::back) { initial, text, final, status, date, precision ->
             if (vm.retrospective(initial, text, final, status, date, precision)) page = "home"
         }
         "happening" -> if (selected != null) HappeningScreen(selected, entryStarts, ripples, back = ::back,
             change = { page = "change" }, resolve = { page = "resolve" }) else LaunchedEffect(selectedId) { page = "home" }
         "change" -> InputScreen("继续记录", "A moment in between.", "此刻发生了什么？（可留空）", "记下此刻", back = ::back,
-            save = { if (vm.change(selectedId, it)) { pendingRipple = selectedId to (vm.events.value.find { event -> event.id == selectedId }?.changes?.size ?: 0); page = "happening" } })
+            save = { if (vm.change(selectedId, it)) { pendingRipple = selectedId to (vm.events.value.find { event -> event.id == selectedId }?.changes?.size ?: 0); page = "happening"; true } else false })
         "resolve" -> ResolveScreen(back = ::back) { status, final ->
             val wasLast = active.size == 1
             val seed = selected?.visualSeed
             if (vm.resolve(selectedId, status, final)) {
+                val index = active.indexOfFirst { it.id == selectedId }
+                if (activeId == selectedId) activeId = active.getOrNull(index + 1)?.id ?: active.getOrNull(index - 1)?.id ?: ""
                 page = "home"
                 if (wasLast && seed != null) settlement = seed to (status == EventStatus.changed)
             }
         }
         "history" -> HistoryScreen(events, back = ::back, open = { selectedId = it; page = "detail" })
         "detail" -> if (selected != null) DetailScreen(selected, back = ::back, edit = { page = "edit" }, delete = {
-            if (vm.delete(selectedId)) page = "history"
+            if (vm.delete(selectedId)) {
+                val index = active.indexOfFirst { it.id == selectedId }
+                if (activeId == selectedId) activeId = active.getOrNull(index + 1)?.id ?: active.getOrNull(index - 1)?.id ?: ""
+                page = "history"
+            }
         }) else LaunchedEffect(selectedId) { page = "history" }
         "edit" -> if (selected != null) EditScreen(selected, back = ::back) { if (vm.edit(it)) page = "detail" }
         "settings" -> SettingsScreen(back = ::back)
@@ -132,20 +142,25 @@ private fun duration(seconds: Long) = when {
 @Composable private fun Rule() { Spacer(Modifier.height(1.dp).fillMaxWidth().background(Paper.divider)) }
 
 @OptIn(ExperimentalFoundationApi::class)
-@Composable private fun HomeScreen(active: List<LifeEvent>, selectedIndex: Int, entryStarts: Map<String, Long>, ripples: Map<String, CircleRipple>, onSelect: (Int) -> Unit,
+@Composable private fun HomeScreen(active: List<LifeEvent>, selectedId: String?, entryStarts: Map<String, Long>, ripples: Map<String, CircleRipple>, onSelect: (String) -> Unit,
                                   create: () -> Unit, open: (String) -> Unit, history: () -> Unit,
                                   settings: () -> Unit, retrospective: () -> Unit, resolve: (String) -> Unit,
                                   quickCreate: () -> Unit) {
-    val index = selectedIndex.coerceIn(0, (active.size - 1).coerceAtLeast(0))
+    val index = active.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
     val current = active.getOrNull(index)
+    val haptic = LocalHapticFeedback.current
+    fun switchTo(next: Int) {
+        val target = active.getOrNull(next) ?: return
+        if (target.id != current?.id) { onSelect(target.id); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    }
     var menu by remember { mutableStateOf(false) }
     var drag by remember { mutableFloatStateOf(0f) }
     Column(Modifier.fillMaxSize().background(Paper.background).windowInsetsPadding(WindowInsets.safeDrawing)
         .padding(horizontal = 30.dp, vertical = 20.dp)
         .pointerInput(active.size, index) { detectHorizontalDragGestures(onHorizontalDrag = { _, amount -> drag += amount }, onDragEnd = {
             if (drag < -70 && active.isEmpty()) history()
-            else if (drag < -40 && active.size > 1) onSelect((index + 1).coerceAtMost(active.lastIndex))
-            else if (drag > 40 && active.size > 1) onSelect((index - 1).coerceAtLeast(0))
+            else if (drag < -40 && active.size > 1) switchTo(index + 1)
+            else if (drag > 40 && active.size > 1) switchTo(index - 1)
             drag = 0f
         }) }) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
@@ -175,7 +190,17 @@ private fun duration(seconds: Long) = when {
                 var minute by remember(current.id) { mutableLongStateOf(0L) }
                 LaunchedEffect(current.id) { while (true) { minute = System.currentTimeMillis() / 60_000; kotlinx.coroutines.delay(30_000) } }
                 QuietText(elapsed(current, Instant.ofEpochMilli(minute * 60_000)), 12, Paper.faint, Modifier.padding(top = 15.dp))
-                if (active.size > 1) QuietText("${index + 1} / ${active.size}", 11, Paper.faint, Modifier.padding(top = 16.dp))
+                if (active.size > 1) {
+                    val description = current.description?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+                    val label = if (description.isNotEmpty()) description.take(18) + if (description.length > 18) "…" else "" else
+                        current.startedAt?.let { Instant.parse(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("M月d日 HH:mm 开始")) } ?: "时间不确定"
+                    QuietText(label, 14, Paper.muted, Modifier.padding(top = 16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        QuietText("‹", 16, Paper.faint, Modifier.clickable(enabled = index > 0) { switchTo(index - 1) }.padding(14.dp))
+                        QuietText("${index + 1} / ${active.size}", 11, Paper.faint)
+                        QuietText("›", 16, Paper.faint, Modifier.clickable(enabled = index < active.lastIndex) { switchTo(index + 1) }.padding(14.dp))
+                    }
+                }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -195,7 +220,7 @@ private fun duration(seconds: Long) = when {
 }
 
 @Composable private fun InputScreen(title: String, subtitle: String, placeholder: String, action: String,
-                                    back: () -> Unit, secondary: Pair<String, () -> Unit>? = null, save: (String) -> Unit) {
+                                    back: () -> Unit, secondary: Pair<String, () -> Unit>? = null, save: (String) -> Boolean) {
     var text by rememberSaveable(title) { mutableStateOf("") }
     var submitting by remember { mutableStateOf(false) }
     PageFrame(title, subtitle, back) {
@@ -203,7 +228,7 @@ private fun duration(seconds: Long) = when {
             if (text.isEmpty()) QuietText(placeholder, 17, Paper.faint, Modifier.padding(top = 8.dp))
             BasicTextField(text, onValueChange = { text = it }, modifier = Modifier.fillMaxSize(), textStyle = androidx.compose.ui.text.TextStyle(fontFamily = Serif, fontSize = 17.sp, color = Paper.ink))
         }
-        QuietButton(action, { if (!submitting) { submitting = true; save(text); submitting = false } })
+        QuietButton(action, { if (!submitting) { submitting = true; submitting = save(text) } })
         if (secondary != null) QuietText(secondary.first, 14, modifier = Modifier.align(Alignment.CenterHorizontally).clickable { secondary.second() }.padding(top = 15.dp))
     }
 }

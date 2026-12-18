@@ -2,16 +2,20 @@ import SwiftUI
 
 struct HistoryView: View {
     @EnvironmentObject private var store: EventStore
-    @State private var month = Date()
-    @State private var selectedDay: Date?
+    @Binding var month: Date
+    @Binding var selectedDay: Date?
     var open: (UUID) -> Void
     var back: () -> Void
     private var shown: [LifeEvent] {
         store.events.filter { event in
             Calendar.current.isDate(event.displayDate, equalTo: month, toGranularity: .month)
-            && (selectedDay.map { day in Calendar.current.isDate(event.displayDate, inSameDayAs: day) } ?? true)
+            && (selectedDay.map { day in event.timePrecision != .unknown && Calendar.current.isDate(event.displayDate, inSameDayAs: day) } ?? true)
         }
-            .sorted { $0.displayDate > $1.displayDate }
+            .sorted { a, b in
+                if a.timePrecision == .unknown && b.timePrecision != .unknown { return false }
+                if b.timePrecision == .unknown && a.timePrecision != .unknown { return true }
+                return a.displayDate > b.displayDate
+            }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
@@ -49,6 +53,7 @@ struct HistoryView: View {
                                 Text(event.status == .changed ? "○ ─── ∿∿∿ ─── ◉" : event.status == .happening ? "○ ─── ∿∿∿ ···" : "○ ─── ∿∿∿ ─── ○")
                                     .font(serif(16)).minimumScaleFactor(0.7).lineLimit(1)
                                 Spacer(minLength: 0)
+                                if event.timePrecision == .unknown { Text("时间不确定").font(serif(11)).foregroundStyle(Palette.faint) }
                                 if let duration = event.duration { Text(durationLabel(duration)).font(serif(11)).foregroundStyle(Palette.faint) }
                             }.padding(.vertical, 20).overlay(alignment: .bottom) { Palette.divider.frame(height: 0.5) }
                         }.buttonStyle(.plain)

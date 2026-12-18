@@ -44,6 +44,37 @@ final class EventStateMachineTests: XCTestCase {
         XCTAssertEqual(OrganicMath.radius(angle: angle, seed: 123, time: 0, rippleElapsed: 1.6, rippleCount: 2), base, accuracy: 0.000001)
     }
 
+    func testStableActiveSelection() {
+        let a = EventStateMachine.createRealtime(text: "等一个人的消息。", seed: 1)
+        let b = EventStateMachine.createRealtime(text: "雨还没有停。", seed: 2)
+        let c = EventStateMachine.createRealtime(text: "去楼下走走。", seed: 3)
+        let all = [a, b, c]
+        XCTAssertEqual(ActiveSelection.resolved(nil, in: all), c.id)
+        XCTAssertEqual(ActiveSelection.adjacent(c.id, in: all, step: -1), b.id)
+        XCTAssertEqual(ActiveSelection.adjacent(b.id, in: all, step: -1), a.id)
+        XCTAssertEqual(ActiveSelection.adjacent(a.id, in: all, step: -1), a.id)
+        XCTAssertEqual(ActiveSelection.adjacent(a.id, in: all, step: 1), b.id)
+        XCTAssertEqual(ActiveSelection.adjacent(b.id, in: all, step: 1), c.id)
+        XCTAssertEqual(ActiveSelection.adjacent(c.id, in: all, step: 1), c.id)
+        XCTAssertEqual(ActiveSelection.afterRemoval(b.id, removed: a.id, from: all), b.id)
+        XCTAssertEqual(ActiveSelection.afterRemoval(b.id, removed: b.id, from: all), c.id)
+        XCTAssertEqual(ActiveSelection.afterRemoval(c.id, removed: c.id, from: all), b.id)
+        XCTAssertNil(ActiveSelection.afterRemoval(a.id, removed: a.id, from: [a]))
+    }
+
+    func testUnknownTimeCannotCarryDates() {
+        var event = EventStateMachine.createRealtime(text: "", seed: 1)
+        event.timePrecision = .unknown
+        XCTAssertThrowsError(try EventStateMachine.validate(event))
+        event.startedAt = nil
+        event.endedAt = Date()
+        XCTAssertThrowsError(try EventStateMachine.validate(event))
+        event.endedAt = nil
+        XCTAssertNoThrow(try EventStateMachine.validate(event))
+        event.timePrecision = .exact
+        XCTAssertThrowsError(try EventStateMachine.validate(event))
+    }
+
     func testLegacyMigrationAndCorruptionProtection() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
