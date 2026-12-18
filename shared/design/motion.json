@@ -1,0 +1,7 @@
+{
+  "circle": {"size": 126, "radius": 49, "segments": 160, "strokeWidth": 0.9, "fps": 24,
+    "breathAmplitude": 0.8, "breathFrequency": 0.8, "primaryAmplitude": 2.5,
+    "secondaryAmplitude": 1.4, "changeIncrement": 0.25, "maxChanges": 6,
+    "secondaryOpacity": 0.48, "maxOutlines": 8},
+  "settlement": {"durationMs": 2400, "changedDisplacement": 5}
+}

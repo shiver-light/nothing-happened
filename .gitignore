@@ -3,4 +3,13 @@
 xcuserdata/
 DerivedData/
 .build/
-.git-baseline/
+.gradle/
+.idea/
+**/build/
+android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+hs_err_pid*.log
+replay_pid*.log

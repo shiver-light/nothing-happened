@@ -1,31 +1,21 @@
 # Repository Guidelines
 
-## Project Structure & Module Organization
+## Product rules
 
-`NothingHappened.xcodeproj` is the iOS app project. Source lives in `NothingHappened/`: `App/` holds the entry point and design colors, `Core/` owns the event model and local JSON store, `VisualEngine/` draws the organic circle, and `Features/` contains the screens. Keep persistence and event rules out of view code. There are currently no external assets or third-party packages.
+Nothing Happened is a quiet, private, offline record of a disturbance and its outcome. Text, an end time, and a final explanation are optional. Multiple events may remain active. The user alone chooses `unchanged` or `changed`; cancellation and “not yet” leave an event `happening`. Do not add streaks, scores, dashboards, accounts, social features, analytics, or reminders. Read [docs/PRD.md](docs/PRD.md) and [docs/EVENT_STATE_MACHINE.md](docs/EVENT_STATE_MACHINE.md) before changing behavior.
 
-## Build, Test, and Development Commands
+## Repository layout
 
-Open `NothingHappened.xcodeproj` in Xcode and run the `NothingHappened` scheme on an iOS 17 or later simulator. From a shell with Xcode selected:
+`ios/` contains the SwiftUI app, its original Xcode project, and iOS rules. `android/` contains one native Compose app module and Android rules. `shared/` holds the versioned JSON schema, design values, and fixtures. `docs/` is the cross-platform product contract. Do not introduce a shared runtime or duplicate platform UI code.
 
-```sh
-xcodebuild -project NothingHappened.xcodeproj -scheme NothingHappened -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
-```
+## Development commands
 
-The project has no test target yet. When adding one, run it with `xcodebuild test` using an installed simulator destination. The app stores data on device in Application Support as `events.json`; deleting the app clears local records.
+Run `xcodebuild -project ios/NothingHappened.xcodeproj -scheme NothingHappened -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build` from the repository root. Run `./gradlew assembleDebug`, `./gradlew testDebugUnitTest`, and `./gradlew lintDebug` from `android/`. Both apps must work offline. Never commit signing keys, `local.properties`, or user records.
 
-## Coding Style & Naming Conventions
+## Coding and testing
 
-Use four spaces for Swift indentation and descriptive `UpperCamelCase` type names with `lowerCamelCase` properties and methods. Follow SwiftUI conventions: small views, explicit state ownership, and semantic accessibility labels for visual controls. Keep the warm gray palette in `Palette`; draw event shapes with paths instead of image files. Format with Xcode's standard Swift formatting and avoid introducing a formatter dependency without a project-wide decision.
+Use four-space indentation. Swift types use `UpperCamelCase` and members use `lowerCamelCase`; Kotlin follows the same names and official style. Keep models and state rules independent of UI. Check a change to one platform against [docs/PLATFORM_PARITY.md](docs/PLATFORM_PARITY.md) and the shared fixtures. A data change requires migration review for both platforms; do not fix decoding errors by deleting records. Test invalid transitions, unknown time, concurrent events, persistence failures, and restart recovery. State clearly whether a feature was implemented, built, tested, or only reviewed.
 
-## Testing Guidelines
+## Commits and reviews
 
-When adding tests, use XCTest and name files `*Tests.swift`. Prioritize event lifecycle cases: multiple active events, unknown retrospective time, restart persistence, resolution cancellation, and editing or deleting an active event. Verify the quiet home state visually on a simulator after changes to navigation or animation.
-
-## Commit & Pull Request Guidelines
-
-This directory had no Git history when the project was created, so no existing commit convention can be inferred. Use short imperative commit subjects, such as `Add retrospective event flow`. Pull requests should explain user-visible behavior, note local data or migration effects, include a simulator screenshot for UI changes, and list the build or test command run.
-
-## Product Constraints
-
-Keep text optional and events independent. Never infer an event outcome or invent a duration for recalled events. Preserve active events across launches and never end them because a view closes or the date changes. Avoid accounts, social sharing, scores, streaks, and reminders.
+Use small imperative commits such as `refactor: move iOS project into ios`. Include the affected user flow, data compatibility, and actual build results in review descriptions. Do not push, merge, or publish without explicit authorization. The user may limit a task to one platform; follow that scope.

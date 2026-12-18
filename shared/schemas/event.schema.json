@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "https://shiver-light.github.io/nothing-happened/event.schema.json",
+  "title": "Nothing Happened event file", "type": "object", "required": ["schemaVersion", "events"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "events": {"type":"array", "items":{"$ref":"#/$defs/event"}}
+  }, "additionalProperties": false,
+  "$defs": {
+    "nullableText":{"type":["string","null"]},
+    "nullableTimestamp":{"type":["string","null"],"format":"date-time"},
+    "change":{"type":"object","required":["id","timestamp","createdAt"],"properties":{
+      "id":{"type":"string","format":"uuid"},"timestamp":{"type":"string","format":"date-time"},
+      "content":{"$ref":"#/$defs/nullableText"},"createdAt":{"type":"string","format":"date-time"}},"additionalProperties":false},
+    "event":{"type":"object","required":["id","createdAt","updatedAt","status","captureMode","timePrecision","visualSeed","changes"],"properties":{
+      "id":{"type":"string","format":"uuid"},"createdAt":{"type":"string","format":"date-time"},
+      "updatedAt":{"type":"string","format":"date-time"},"startedAt":{"$ref":"#/$defs/nullableTimestamp"},
+      "endedAt":{"$ref":"#/$defs/nullableTimestamp"},"timePrecision":{"enum":["exact","approximate","dateOnly","unknown"]},
+      "localDate":{"type":["string","null"],"pattern":"^\\d{4}-\\d{2}-\\d{2}$"},
+      "initialState":{"$ref":"#/$defs/nullableText"},"description":{"$ref":"#/$defs/nullableText"},
+      "finalState":{"$ref":"#/$defs/nullableText"},"status":{"enum":["happening","unchanged","changed"]},
+      "captureMode":{"enum":["realtime","retrospective"]},"visualSeed":{"type":"integer"},
+      "changes":{"type":"array","items":{"$ref":"#/$defs/change"}}},"additionalProperties":false}
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "allowed": ["initial->happening", "initial->unchanged", "initial->changed", "happening->happening", "happening->unchanged", "happening->changed"],
+  "rejected": ["unchanged->happening", "changed->happening", "unchanged->changed", "changed->unchanged", "unchanged->unchanged", "changed->changed"]
+}
