@@ -331,8 +331,8 @@ private fun duration(seconds: Long) = when {
     var selectedDay by rememberSaveable { mutableStateOf("") }
     val shownMonth = YearMonth.parse(month)
     val dates = events.filter { it.timePrecision != TimePrecision.unknown }.map { it.displayDate() }.toSet()
-    val shown = events.filter { YearMonth.from(it.displayDate()) == shownMonth && (selectedDay.isEmpty() || it.displayDate().toString() == selectedDay) }
-        .sortedByDescending { it.displayDate() }
+    val shown = events.filter { YearMonth.from(it.displayDate()) == shownMonth && (selectedDay.isEmpty() || (it.timePrecision != TimePrecision.unknown && it.displayDate().toString() == selectedDay)) }
+        .sortedWith(compareBy<LifeEvent> { it.timePrecision == TimePrecision.unknown }.thenByDescending { it.displayDate() })
     PageFrame("证据", "Evidence.", back) {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             QuietText("‹", 23, modifier = Modifier.clickable { month = shownMonth.minusMonths(1).toString(); selectedDay = "" })
@@ -415,6 +415,7 @@ private fun duration(seconds: Long) = when {
     var final by rememberSaveable(original.id) { mutableStateOf(original.finalState ?: "") }
     var status by rememberSaveable(original.id) { mutableStateOf(original.status) }
     var precision by rememberSaveable(original.id) { mutableStateOf(original.timePrecision) }
+    var timeConfirmed by rememberSaveable(original.id) { mutableStateOf(true) }
     var date by rememberSaveable(original.id) { mutableStateOf(original.displayDate().toString()) }
     val originalEnd = original.endedAt?.let(Instant::parse)
     val initialStartTime = original.startedAt?.let { Instant.parse(it).atZone(ZoneId.systemDefault()).toLocalTime() } ?: LocalTime.NOON
@@ -430,8 +431,11 @@ private fun duration(seconds: Long) = when {
     PageFrame("编辑事件", back = back) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             LabeledInput("起初", initial) { initial = it }; LabeledInput("发生了什么", text) { text = it }; LabeledInput("最后", final) { final = it }
-            if (original.captureMode == CaptureMode.retrospective) PrecisionSelector(precision) { precision = it }
-            if (precision != TimePrecision.unknown) DateControl(date, startHour, startMinute, precision != TimePrecision.dateOnly, { date = it }, { h, m -> startHour = h; startMinute = m })
+            if (original.captureMode == CaptureMode.retrospective) PrecisionSelector(precision) { next ->
+                if (precision == TimePrecision.unknown && next != TimePrecision.unknown) timeConfirmed = false
+                precision = next
+            }
+            if (precision != TimePrecision.unknown) DateControl(date, startHour, startMinute, precision != TimePrecision.dateOnly, { date = it; timeConfirmed = true }, { h, m -> startHour = h; startMinute = m; timeConfirmed = true })
             if (original.endedAt != null) {
                 val context = LocalContext.current
                 QuietText("结束日期 · $endDate", 15, modifier = Modifier.clickable {
@@ -444,6 +448,7 @@ private fun duration(seconds: Long) = when {
             }
             StatusSelector(status) { status = it }
             if (invalid) QuietText("结束时间不能早于开始时间。", 12, Paper.muted)
+            if (!timeConfirmed && precision != TimePrecision.unknown) QuietText("请明确选择发生日期或时间。", 12, Paper.muted)
         }
         QuietButton("保存", {
             val startUnchanged = original.startedAt != null && date == original.displayDate().toString() &&
@@ -454,7 +459,7 @@ private fun duration(seconds: Long) = when {
             val ended = if (status == EventStatus.happening || precision == TimePrecision.unknown) null else if (endUnchanged) original.endedAt else end?.toString()
             save(original.copy(initialState = initial.optionalText(), description = text.optionalText(), finalState = final.optionalText(),
                 status = status, timePrecision = precision, localDate = if (precision == TimePrecision.dateOnly) date else null, startedAt = started, endedAt = ended))
-        }, enabled = !invalid)
+        }, enabled = !invalid && (timeConfirmed || precision == TimePrecision.unknown))
     }
 }
 

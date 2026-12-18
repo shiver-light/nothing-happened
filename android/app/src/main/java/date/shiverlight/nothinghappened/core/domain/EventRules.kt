@@ -41,7 +41,10 @@ object EventRules {
     }
     fun validate(event: LifeEvent) {
         require(event.status != EventStatus.happening || event.endedAt == null)
-        require(event.timePrecision != TimePrecision.unknown || (event.startedAt == null && event.localDate == null))
+        require(event.timePrecision != TimePrecision.unknown || (event.startedAt == null && event.endedAt == null && event.localDate == null))
+        require(event.timePrecision == TimePrecision.unknown || event.startedAt != null)
+        require(event.timePrecision != TimePrecision.dateOnly || event.localDate != null)
+        require(event.timePrecision == TimePrecision.dateOnly || event.localDate == null)
         require(event.captureMode != CaptureMode.retrospective || event.status != EventStatus.happening)
         if (event.startedAt != null && event.endedAt != null) require(!Instant.parse(event.endedAt).isBefore(Instant.parse(event.startedAt)))
     }

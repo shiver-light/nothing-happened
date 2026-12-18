@@ -55,6 +55,13 @@ class EventRulesTest {
         assertEquals(base + 3.5, OrganicMath.radius(angle, 123, 0.0, rippleElapsed = 0.8, rippleCount = 2), 0.000001)
         assertEquals(base, OrganicMath.radius(angle, 123, 0.0, rippleElapsed = 1.6, rippleCount = 2), 0.000001)
     }
+    @Test fun unknownTimeCannotCarryDates() {
+        val event = EventRules.realtime("", start, 1)
+        assertThrows(IllegalArgumentException::class.java) { EventRules.validate(event.copy(timePrecision = TimePrecision.unknown)) }
+        assertThrows(IllegalArgumentException::class.java) { EventRules.validate(event.copy(timePrecision = TimePrecision.unknown, startedAt = null, endedAt = start.toString())) }
+        EventRules.validate(event.copy(timePrecision = TimePrecision.unknown, startedAt = null))
+        assertThrows(IllegalArgumentException::class.java) { EventRules.validate(event.copy(startedAt = null)) }
+    }
     @Test fun sharedFixtureDecodesWithStableSeed() {
         val file = File("../../shared/fixtures/events.json")
         val data = Json { ignoreUnknownKeys = true }.decodeFromString<EventEnvelope>(file.readText())
