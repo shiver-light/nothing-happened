@@ -303,3 +303,11 @@ Tests/
 避免「坚持」「达成」「打卡」「治愈」「失败」「任务完成」等工具化或评判性文案。
 
 最终判断标准：事情发生过，但世界恢复了原样。
+
+## iOS 工程补充
+
+- 工程入口：`ios/NothingHappened.xcodeproj`；iOS 17，Bundle ID 与签名配置不得无故修改。
+- SwiftUI 页面由 `RootView` 协调；模型、纯业务规则和 JSON 仓库分别位于 `Core/Models`、`Core/Domain`、`Core/Persistence`。
+- 保持原 Application Support 下的 `events.json` 路径。迁移失败不可覆盖旧文件；持久化成功后才更新 ObservableObject 与播放动画。
+- Canvas/Path 与 `TimelineView` 使用 `shared/design/motion.json` 对照；遵守减少动态效果与 VoiceOver。
+- 使用 XCTest 测试状态机和迁移。构建命令：`xcodebuild -project ios/NothingHappened.xcodeproj -scheme NothingHappened -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build`。

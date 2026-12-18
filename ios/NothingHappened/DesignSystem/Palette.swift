@@ -1,12 +1,5 @@
 import SwiftUI
 
-@main struct NothingHappenedApp: App {
-    @StateObject private var store = EventStore()
-    var body: some Scene {
-        WindowGroup { RootView().environmentObject(store) }
-    }
-}
-
 enum Palette {
     static let background = Color(red: 243/255, green: 241/255, blue: 235/255)
     static let secondary = Color(red: 235/255, green: 232/255, blue: 224/255)
