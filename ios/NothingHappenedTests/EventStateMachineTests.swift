@@ -75,6 +75,62 @@ final class EventStateMachineTests: XCTestCase {
         XCTAssertThrowsError(try EventStateMachine.validate(event))
     }
 
+    func testCrossDayProjectionAndEmptyText() throws {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let format = ISO8601DateFormatter()
+        let start = format.date(from: "2026-12-16T23:18:00Z")!
+        let changeDay = format.date(from: "2026-12-18T14:32:00Z")!
+        let end = format.date(from: "2026-12-19T09:15:00Z")!
+        var event = EventStateMachine.createRealtime(text: "private", now: start, seed: 9)
+        event = try EventStateMachine.addChange(to: event, text: "", now: changeDay)
+        event = try EventStateMachine.resolve(event, as: .unchanged, final: "", now: end)
+        let days = (16...19).map { calendar.date(from: DateComponents(year: 2026, month: 12, day: $0))! }
+        XCTAssertEqual(days.map { EventDayProjection.mark(event, on: $0, now: end, calendar: calendar) }, [.activity, .continuation, .activity, .activity])
+        XCTAssertEqual(EventDayProjection.gapDays(start, changeDay, calendar: calendar), 1)
+        XCTAssertEqual(EventDayProjection.gapText(7), "其间，七天无事发生。")
+        let blank = EventChange(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, timestamp: start)
+        XCTAssertEqual(EmptyChangeText.display(blank), "微澜")
+        XCTAssertEqual(blank.content, nil)
+    }
+
+    @MainActor func testBackupImportPreviewAndConflict() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let source = EventStore(fileURL: base.appendingPathComponent("source.json"))
+        let id = try XCTUnwrap(source.create("private"))
+        let backup = try source.backup()
+        let target = EventStore(fileURL: base.appendingPathComponent("target.json"))
+        let backupData = try Data(contentsOf: backup)
+        let fractional = try XCTUnwrap(String(data: backupData, encoding: .utf8)).replacingOccurrences(of: "Z\"", with: ".123Z\"")
+        XCTAssertEqual(try target.previewImport(Data(fractional.utf8)).additions.count, 1)
+        let preview = try target.previewImport(backupData)
+        XCTAssertEqual(preview.additions.map(\.id), [id])
+        XCTAssertTrue(target.importEvents(preview))
+        let repeated = try target.previewImport(Data(contentsOf: backup))
+        XCTAssertEqual(repeated.duplicates, 1)
+        XCTAssertEqual(repeated.additions.count, 0)
+        var changed = try XCTUnwrap(source.events.first)
+        changed.description = "different"
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(EventEnvelope(schemaVersion: 1, events: [changed]))
+        let conflicts = try target.previewImport(data)
+        XCTAssertEqual(conflicts.conflicts, 1)
+        XCTAssertTrue(conflicts.additions.isEmpty)
+        XCTAssertEqual(target.events.first?.description, "private")
+    }
+
+    @MainActor func testEraseIsolatedRepository() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("events.json")
+        let store = EventStore(fileURL: file)
+        XCTAssertNotNil(store.create("isolated test record"))
+        XCTAssertTrue(store.eraseEverything())
+        XCTAssertTrue(try JSONEventRepository(fileURL: file).load().isEmpty)
+    }
+
     func testLegacyMigrationAndCorruptionProtection() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

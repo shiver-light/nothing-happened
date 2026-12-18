@@ -14,11 +14,23 @@ final class JSONEventRepository {
         self.fileURL = fileURL ?? directory.appendingPathComponent("events.json")
     }
 
+    static func versionedDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { source in
+            let text = try source.singleValueContainer().decode(String.self)
+            let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let plain = ISO8601DateFormatter(); plain.formatOptions = [.withInternetDateTime]
+            guard let value = fractional.date(from: text) ?? plain.date(from: text) else {
+                throw DecodingError.dataCorruptedError(in: try source.singleValueContainer(), debugDescription: "Invalid UTC date")
+            }
+            return value
+        }
+        return decoder
+    }
     func load() throws -> [LifeEvent] {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
         let data = try Data(contentsOf: fileURL)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        let decoder = Self.versionedDecoder()
         if let envelope = try? decoder.decode(EventEnvelope.self, from: data) {
             guard envelope.schemaVersion == 1 else { throw RepositoryError.unsupportedVersion }
             return envelope.events

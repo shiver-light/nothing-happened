@@ -15,6 +15,15 @@ class EventRepository(context: Context) {
         require(envelope.schemaVersion == 1) { "Unsupported data version" }
         return envelope.events
     }
+    fun clearAndVerify() {
+        save(emptyList())
+        val base = file.baseFile
+        for (suffix in listOf(".bak", ".new")) {
+            val extra = File(base.path + suffix)
+            if (extra.exists() && !extra.delete()) error("Internal backup cleanup failed")
+        }
+        require(load().isEmpty())
+    }
     fun save(events: List<LifeEvent>) {
         val bytes = json.encodeToString(EventEnvelope.serializer(), EventEnvelope(events = events)).encodeToByteArray()
         val stream = file.startWrite()

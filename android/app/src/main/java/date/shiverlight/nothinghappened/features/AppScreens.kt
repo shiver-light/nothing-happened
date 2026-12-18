@@ -1,6 +1,14 @@
 package date.shiverlight.nothinghappened.features
 
 import android.app.DatePickerDialog
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import java.io.File
 import android.app.TimePickerDialog
 import android.os.Build
 import android.view.HapticFeedbackConstants
@@ -17,6 +25,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -35,6 +45,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import date.shiverlight.nothinghappened.core.EventViewModel
 import date.shiverlight.nothinghappened.core.model.*
+import date.shiverlight.nothinghappened.core.domain.EmptyChangeText
+import date.shiverlight.nothinghappened.core.domain.EventDayProjection
 import date.shiverlight.nothinghappened.designsystem.*
 import date.shiverlight.nothinghappened.visualengine.OrganicCircle
 import date.shiverlight.nothinghappened.visualengine.OrganicMath
@@ -58,7 +70,21 @@ private fun duration(seconds: Long) = when {
     else -> "${seconds / 86400} 天"
 }
 
-@Composable fun AppScreens(vm: EventViewModel) {
+@Composable fun AppScreens(vm: EventViewModel, lockEnabled: Boolean, locked: Boolean, covered: Boolean,
+    authenticate: ((Boolean) -> Unit) -> Unit, toggleLock: () -> Unit, unlock: () -> Unit) {
+    val context = LocalContext.current
+    var externalShare by remember { mutableStateOf<File?>(null) }
+    fun shareFile(file: File) { externalShare = file }
+    if (externalShare != null) AlertDialog(onDismissRequest = { externalShare = null },
+        title = { QuietText("文件包含私人记录，请妥善保管。", 16) },
+        confirmButton = { TextButton(onClick = {
+            val file = externalShare ?: return@TextButton
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.shares", file)
+            val intent = Intent(Intent.ACTION_SEND).setType(if (file.extension == "json") "application/json" else "text/plain")
+                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(Intent.createChooser(intent, "带走")); externalShare = null
+        }) { QuietText("继续") } },
+        dismissButton = { TextButton(onClick = { externalShare = null }) { QuietText("取消") } })
     val events by vm.events.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf("home") }
@@ -109,8 +135,8 @@ private fun duration(seconds: Long) = when {
                 if (wasLast && seed != null) settlement = seed to (status == EventStatus.changed)
             }
         }
-        "history" -> HistoryScreen(events, back = ::back, open = { selectedId = it; page = "detail" })
-        "detail" -> if (selected != null) DetailScreen(selected, back = ::back, edit = { page = "edit" }, delete = {
+        "history" -> HistoryScreen(events, back = ::back, open = { selectedId = it; page = "detail" }, shareDay = { shareFile(vm.exportDay(it)) })
+        "detail" -> if (selected != null) DetailScreen(selected, back = ::back, edit = { page = "edit" }, share = { shareFile(vm.exportEvents(listOf(selected))) }, delete = {
             if (vm.delete(selectedId)) {
                 val index = active.indexOfFirst { it.id == selectedId }
                 if (activeId == selectedId) activeId = active.getOrNull(index + 1)?.id ?: active.getOrNull(index - 1)?.id ?: ""
@@ -118,12 +144,15 @@ private fun duration(seconds: Long) = when {
             }
         }) else LaunchedEffect(selectedId) { page = "history" }
         "edit" -> if (selected != null) EditScreen(selected, back = ::back) { if (vm.edit(it)) page = "detail" }
-        "settings" -> SettingsScreen(back = ::back)
+        "settings" -> SettingsScreen(vm, lockEnabled, locked || covered, authenticate, toggleLock, erase = { activeId = ""; selectedId = ""; page = "home" }, back = ::back)
     }
-    if (settlement != null) {
+    if (settlement != null && !locked && !covered) {
         val value = settlement!!
         LaunchedEffect(value) { kotlinx.coroutines.delay(2400); settlement = null }
         SettlementOverlay(value.first, value.second)
+    }
+    if (locked || covered) Dialog(onDismissRequest = {}, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
+        PrivacyCover(locked, { authenticate { if (it) unlock() } })
     }
 }
 
@@ -245,7 +274,7 @@ private fun duration(seconds: Long) = when {
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                     QuietText(timeLabel(item.timestamp), 12, Paper.muted)
                     QuietText("○", 10, Paper.line)
-                    QuietText(item.content ?: "一瞬间")
+                    QuietText(EmptyChangeText.display(item))
                 }
             }
         }
@@ -326,12 +355,34 @@ private fun duration(seconds: Long) = when {
     if (showTime) QuietText("选择时刻", 13, Paper.muted, Modifier.clickable { TimePickerDialog(context, { _, h, m -> setTime(h, m) }, hour, minute, true).show() })
 }
 
-@Composable private fun HistoryScreen(events: List<LifeEvent>, back: () -> Unit, open: (String) -> Unit) {
+private fun dayNotes(event: LifeEvent, day: LocalDate): String {
+    val zone = ZoneId.systemDefault()
+    val starts = event.startedAt?.let { Instant.parse(it).atZone(zone).toLocalDate() == day } == true
+    val ends = event.endedAt?.let { Instant.parse(it).atZone(zone).toLocalDate() == day } == true
+    val changes = event.changes.filter { Instant.parse(it.timestamp).atZone(zone).toLocalDate() == day }.sortedBy { it.timestamp }
+    val notes = mutableListOf<String>()
+    if (starts) { notes += "有事发生"; (event.initialState ?: event.description)?.let(notes::add) }
+    changes.forEach { notes += timeLabel(it.timestamp) + "  " + EmptyChangeText.display(it) }
+    if (ends) notes += event.finalState ?: if (event.status == EventStatus.changed) "有些不同了。" else "一切都和之前一样。"
+    if (!starts && !ends && changes.isEmpty()) notes += "仍在发生。始于 ${event.displayDate()}"
+    return notes.joinToString("\n")
+}
+@Composable private fun HistoryScreen(events: List<LifeEvent>, back: () -> Unit, open: (String) -> Unit, shareDay: (LocalDate) -> Unit) {
     var month by rememberSaveable { mutableStateOf(YearMonth.now().toString()) }
     var selectedDay by rememberSaveable { mutableStateOf("") }
     val shownMonth = YearMonth.parse(month)
-    val dates = events.filter { it.timePrecision != TimePrecision.unknown }.map { it.displayDate() }.toSet()
-    val shown = events.filter { YearMonth.from(it.displayDate()) == shownMonth && (selectedDay.isEmpty() || (it.timePrecision != TimePrecision.unknown && it.displayDate().toString() == selectedDay)) }
+    val marks = (1..shownMonth.lengthOfMonth()).mapNotNull { day ->
+        val date = shownMonth.atDay(day)
+        val values = events.mapNotNull { EventDayProjection.mark(it, date) }
+        val mark = when { EventDayProjection.Mark.activity in values -> EventDayProjection.Mark.activity
+            values.isNotEmpty() -> EventDayProjection.Mark.continuation; else -> null }
+        mark?.let { date to it }
+    }.toMap()
+    val shown = events.filter {
+        if (selectedDay.isNotEmpty()) EventDayProjection.mark(it, LocalDate.parse(selectedDay)) != null
+        else if (it.timePrecision == TimePrecision.unknown) YearMonth.from(it.displayDate()) == shownMonth
+        else (1..shownMonth.lengthOfMonth()).any { day -> EventDayProjection.mark(it, shownMonth.atDay(day)) != null }
+    }
         .sortedWith(compareBy<LifeEvent> { it.timePrecision == TimePrecision.unknown }.thenByDescending { it.displayDate() })
     PageFrame("证据", "Evidence.", back) {
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -339,16 +390,26 @@ private fun duration(seconds: Long) = when {
             QuietText("${shownMonth.year}年${shownMonth.monthValue}月", 15)
             QuietText("›", 23, modifier = Modifier.clickable { month = shownMonth.plusMonths(1).toString(); selectedDay = "" })
         }
-        MonthGrid(shownMonth, dates, selectedDay) { selectedDay = if (selectedDay == it) "" else it }
+        MonthGrid(shownMonth, marks, selectedDay) { selectedDay = if (selectedDay == it) "" else it }
         Spacer(Modifier.height(24.dp))
-        if (selectedDay.isNotEmpty()) QuietText("显示整月", 12, Paper.muted, Modifier.clickable { selectedDay = "" }.padding(bottom = 8.dp))
+        if (selectedDay.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            QuietText("显示整月", 12, Paper.muted, Modifier.clickable { selectedDay = "" }.padding(bottom = 8.dp))
+            QuietText("分享这一天 ↗", 12, Paper.muted, Modifier.clickable { shareDay(LocalDate.parse(selectedDay)) })
+        }
         LazyColumn(Modifier.weight(1f)) {
             items(shown, key = { it.id }) { event ->
-                Row(Modifier.fillMaxWidth().clickable { open(event.id) }.padding(vertical = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(15.dp), verticalAlignment = Alignment.CenterVertically) {
-                    QuietText(if (event.timePrecision == TimePrecision.unknown) "？" else event.displayDate().dayOfMonth.toString(), 13, modifier = Modifier.width(25.dp))
-                    QuietText(when (event.status) { EventStatus.changed -> "○ ─── ∿∿∿ ─── ◉"; EventStatus.happening -> "○ ─── ∿∿∿ ···"; else -> "○ ─── ∿∿∿ ─── ○" }, 16, modifier = Modifier.weight(1f))
+                Column(Modifier.fillMaxWidth().clickable { open(event.id) }.padding(vertical = 20.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(15.dp), verticalAlignment = Alignment.CenterVertically) {
+                    QuietText(if (event.timePrecision == TimePrecision.unknown) "？" else (selectedDay.takeIf { it.isNotEmpty() }?.let(LocalDate::parse) ?: event.displayDate()).dayOfMonth.toString(), 13, modifier = Modifier.width(25.dp))
+                    val day = selectedDay.takeIf { it.isNotEmpty() }?.let(LocalDate::parse)
+                    val endedToday = day != null && event.endedAt?.let { Instant.parse(it).atZone(ZoneId.systemDefault()).toLocalDate() == day } == true
+                    val trajectory = if (day != null && !endedToday) {
+                        if (EventDayProjection.mark(event, day) == EventDayProjection.Mark.continuation) "○ ─── ···" else "○ ─── ∿∿∿ ···"
+                    } else when (event.status) { EventStatus.changed -> "○ ─── ∿∿∿ ─── ◉"; EventStatus.happening -> "○ ─── ∿∿∿ ···"; else -> "○ ─── ∿∿∿ ─── ○" }
+                    QuietText(trajectory, 16, modifier = Modifier.weight(1f))
                     event.durationSeconds()?.let { QuietText(duration(it), 11, Paper.faint) }
+                }
+                if (selectedDay.isNotEmpty()) QuietText(dayNotes(event, LocalDate.parse(selectedDay)), 12, Paper.muted, Modifier.padding(top = 8.dp))
                 }
                 Rule()
             }
@@ -356,7 +417,7 @@ private fun duration(seconds: Long) = when {
         QuietText("无事发生过很多次。\nNothing happened, many times.", 13, Paper.muted)
     }
 }
-@Composable private fun MonthGrid(month: YearMonth, dates: Set<LocalDate>, selected: String, onSelect: (String) -> Unit) {
+@Composable private fun MonthGrid(month: YearMonth, marks: Map<LocalDate, EventDayProjection.Mark>, selected: String, onSelect: (String) -> Unit) {
     val firstWeekday = (month.atDay(1).dayOfWeek.value % 7)
     val labels = listOf("日", "一", "二", "三", "四", "五", "六")
     Column {
@@ -372,7 +433,11 @@ private fun duration(seconds: Long) = when {
                         Column(Modifier.weight(1f).height(34.dp).background(if (selected == date.toString()) Paper.secondary else Color.Transparent)
                             .clickable { onSelect(date.toString()) }, horizontalAlignment = Alignment.CenterHorizontally) {
                             QuietText(day.toString(), 12)
-                            if (date in dates) Box(Modifier.size(3.dp).background(Paper.line))
+                            when (marks[date]) {
+                                EventDayProjection.Mark.activity -> QuietText("○", 9, Paper.line)
+                                EventDayProjection.Mark.continuation -> Box(Modifier.size(3.dp).background(Paper.line))
+                                null -> Unit
+                            }
                         }
                     } else Spacer(Modifier.weight(1f).height(34.dp))
                 }
@@ -381,7 +446,7 @@ private fun duration(seconds: Long) = when {
     }
 }
 
-@Composable private fun DetailScreen(event: LifeEvent, back: () -> Unit, edit: () -> Unit, delete: () -> Unit) {
+@Composable private fun DetailScreen(event: LifeEvent, back: () -> Unit, edit: () -> Unit, share: () -> Unit, delete: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { QuietText("删除这件事？", 18) },
         text = { QuietText("此操作无法撤销。", 14) }, confirmButton = { TextButton(onClick = { confirm = false; delete() }) { Text("删除") } },
@@ -389,6 +454,7 @@ private fun duration(seconds: Long) = when {
     Column(Modifier.fillMaxSize().background(Paper.background).windowInsetsPadding(WindowInsets.safeDrawing).padding(30.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             QuietText("‹ 返回", 14, modifier = Modifier.clickable(onClick = back))
+            QuietText("↗", 14, modifier = Modifier.clickable(onClick = share))
             QuietText("编辑", 14, modifier = Modifier.clickable(onClick = edit))
         }
         QuietText(if (event.timePrecision == TimePrecision.unknown) "发生时间不确定" else dateLabel(event.displayDate()), 13, Paper.muted, Modifier.padding(top = 30.dp))
@@ -396,9 +462,19 @@ private fun duration(seconds: Long) = when {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(26.dp)) {
             event.initialState?.let { DetailSection("起初", it) }
             event.description?.let { DetailSection("发生了什么", it) }
-            event.changes.sortedBy { it.timestamp }.forEach { change -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                QuietText(timeLabel(change.timestamp), 12, Paper.muted); QuietText(change.content ?: "一瞬间")
-            } }
+            var previous = event.startedAt?.let(Instant::parse)?.atZone(ZoneId.systemDefault())?.toLocalDate()
+            event.changes.sortedBy { it.timestamp }.forEach { change ->
+                val day = Instant.parse(change.timestamp).atZone(ZoneId.systemDefault()).toLocalDate()
+                if (previous != null) EventDayProjection.gapText(EventDayProjection.gapDays(previous!!, day))?.let { QuietText(it, 12, Paper.faint, Modifier.padding(vertical = 12.dp)) }
+                if (previous != day) QuietText("${day.monthValue}月${day.dayOfMonth}日", 12, Paper.muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    QuietText(timeLabel(change.timestamp), 12, Paper.muted); QuietText(EmptyChangeText.display(change))
+                }
+                previous = day
+            }
+            val last = event.endedAt?.let(Instant::parse)?.atZone(ZoneId.systemDefault())?.toLocalDate()
+                ?: if (event.status == EventStatus.happening) LocalDate.now() else previous
+            if (previous != null && last != null) EventDayProjection.gapText(EventDayProjection.gapDays(previous!!, last))?.let { QuietText(it, 12, Paper.faint) }
             event.finalState?.let { DetailSection("最后", it) }
             QuietText(when (event.status) { EventStatus.unchanged -> "一切都和之前一样。"; EventStatus.changed -> "有些不同了。"; else -> "仍在发生。" })
         }
@@ -463,11 +539,135 @@ private fun duration(seconds: Long) = when {
     }
 }
 
-@Composable private fun SettingsScreen(back: () -> Unit) {
-    PageFrame("设置", "Settings.", back) {
-        Rule(); Spacer(Modifier.height(20.dp))
-        QuietText("所有记录只保存在这台设备上。无需账号，也无需网络连接。", 16)
-        Spacer(Modifier.weight(1f)); QuietText("无事发生 · Nothing Happened", 12, Paper.faint)
+@Composable private fun PrivacyCover(locked: Boolean, unlock: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(Paper.background), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        Canvas(Modifier.size(126.dp)) {
+            drawCircle(Paper.line, radius = size.minDimension * 49f / 126f,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = size.minDimension * 0.9f / 126f))
+        }
+        Spacer(Modifier.height(20.dp)); QuietText("无 事 发 生", 27)
+        Spacer(Modifier.height(16.dp)); Text("Nothing happened.", fontFamily = Serif, fontStyle = FontStyle.Italic, color = Paper.muted)
+        if (locked) QuietText("轻触以解锁", 14, Paper.muted, Modifier.clickable(onClick = unlock).padding(30.dp))
+    }
+}
+
+@Composable private fun SettingsScreen(vm: EventViewModel, lockEnabled: Boolean, privacyHidden: Boolean, authenticate: ((Boolean) -> Unit) -> Unit,
+    toggleLock: () -> Unit, erase: () -> Unit, back: () -> Unit) {
+    val context = LocalContext.current
+    val settingsEvents by vm.events.collectAsStateWithLifecycle()
+    var exporting by remember { mutableStateOf(false) }
+    var choosingDay by remember { mutableStateOf(false) }
+    var day by remember { mutableStateOf(LocalDate.now()) }
+    var preview by remember { mutableStateOf<EventViewModel.ImportPreview?>(null) }
+    var showErase by remember { mutableStateOf(false) }
+    var pendingShare by remember { mutableStateOf<File?>(null) }
+    var privacyNotice by rememberSaveable { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) try {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                val output = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (output.size() <= 20_000_000) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            } ?: error("Empty file")
+            preview = vm.previewImport(bytes)
+        } catch (_: Exception) { android.widget.Toast.makeText(context, "无法读取这份记录。", android.widget.Toast.LENGTH_LONG).show() }
+    }
+    fun share(file: File) { pendingShare = file; if (!privacyNotice) privacyNotice = true else {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.shares", file)
+        val intent = Intent(Intent.ACTION_SEND).setType(if (file.extension == "json") "application/json" else "text/plain")
+            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(Intent.createChooser(intent, "带走")); pendingShare = null
+    } }
+    if (privacyNotice && pendingShare != null) AlertDialog(onDismissRequest = { pendingShare = null },
+        title = { QuietText("文件包含私人记录，请妥善保管。", 16) },
+        confirmButton = { TextButton(onClick = {
+            val file = pendingShare ?: return@TextButton
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.shares", file)
+            val intent = Intent(Intent.ACTION_SEND).setType(if (file.extension == "json") "application/json" else "text/plain")
+                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(Intent.createChooser(intent, "带走")); pendingShare = null
+        }) { QuietText("继续") } }, dismissButton = { TextButton(onClick = { pendingShare = null }) { QuietText("取消") } })
+    if (exporting) AlertDialog(onDismissRequest = { exporting = false }, title = { QuietText("带走", 20) },
+        confirmButton = { TextButton(onClick = { exporting = false; share(vm.exportEvents()) }) { QuietText("全部 ↗") } },
+        dismissButton = { TextButton(onClick = { exporting = false; choosingDay = true }) { QuietText("某一天 ›") } })
+    if (preview != null) AlertDialog(onDismissRequest = { preview = null }, title = { QuietText("带回", 20) },
+        text = { QuietText("共 ${preview!!.incoming.size} 件；新增 ${preview!!.additions.size} 件；重复 ${preview!!.duplicates} 件；冲突 ${preview!!.conflicts} 件。", 14) },
+        confirmButton = { TextButton(onClick = { preview?.let(vm::importEvents); preview = null }) { QuietText("带回其余记录") } },
+        dismissButton = { TextButton(onClick = { preview = null }) { QuietText("取消") } })
+    if (showErase) {
+        var holding by remember { mutableStateOf(false) }
+        LaunchedEffect(privacyHidden) { if (privacyHidden) holding = false }
+        val fade by animateFloatAsState(if (holding) 0f else 1f, tween(if (holding) 3000 else 400), label = "erase")
+        LaunchedEffect(holding) { if (holding && !privacyHidden) { kotlinx.coroutines.delay(3000); if (holding && !privacyHidden) {
+            holding = false
+            if (lockEnabled) authenticate { if (it && vm.eraseEverything()) { showErase = false; erase() } }
+            else if (vm.eraseEverything()) { showErase = false; erase() }
+        } } }
+        PageFrame("仿佛什么也没有发生。", "As if nothing ever happened.", back = { holding = false; showErase = false }) {
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(126.dp)) {
+                    drawCircle(Paper.line.copy(alpha = fade), radius = size.minDimension * 49f / 126f,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = size.minDimension * 0.9f / 126f))
+                }
+            }
+            QuietText("所有正在发生的事，\n所有已经结束的事，\n以及留下的每一次变化，\n都将被永久删除。\n\n此操作无法撤销。", 15)
+            Spacer(Modifier.weight(1f))
+            QuietText("先带走一份备份", 15, modifier = Modifier.clickable { share(vm.exportEvents()) }.padding(15.dp))
+            QuietText("长按 3 秒，永久删除", 15, modifier = Modifier.pointerInput(Unit) { detectTapGestures(onPress = { holding = true; tryAwaitRelease(); holding = false }) }.padding(20.dp))
+            QuietText("取消", 15, modifier = Modifier.clickable { holding = false; showErase = false }.padding(15.dp))
+        }
+        return
+    }
+    if (choosingDay) {
+        PageFrame("带走这一天", back = { choosingDay = false }) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                QuietText("‹", modifier = Modifier.clickable { day = day.minusMonths(1) })
+                QuietText("${day.year}年${day.monthValue}月")
+                QuietText("›", modifier = Modifier.clickable { day = day.plusMonths(1) })
+            }
+            val month = YearMonth.from(day)
+            val marks = (1..month.lengthOfMonth()).mapNotNull { n ->
+                val date = month.atDay(n); val values = settingsEvents.mapNotNull { EventDayProjection.mark(it, date) }
+                val mark = if (EventDayProjection.Mark.activity in values) EventDayProjection.Mark.activity else if (values.isNotEmpty()) EventDayProjection.Mark.continuation else null
+                mark?.let { date to it }
+            }.toMap()
+            MonthGrid(month, marks, day.toString()) { day = LocalDate.parse(it) }
+            val count = EventDayProjection.events(settingsEvents, day).size
+            QuietText("这一天，有 $count 件事情发生。", 14, Paper.muted)
+            Spacer(Modifier.weight(1f))
+            if (count > 0) QuietText("带走这一天 ↗", modifier = Modifier.clickable { share(vm.exportDay(day)) })
+        }
+        return
+    }
+    Column(Modifier.fillMaxSize().background(Paper.background).windowInsetsPadding(WindowInsets.safeDrawing)
+        .verticalScroll(rememberScrollState()).padding(30.dp)) {
+        QuietText("‹ 返回", 14, modifier = Modifier.clickable(onClick = back))
+        Spacer(Modifier.height(35.dp)); QuietText("设置", 28)
+        Text("Settings.", fontFamily = Serif, fontStyle = FontStyle.Italic, fontSize = 15.sp, color = Paper.muted)
+        Spacer(Modifier.height(65.dp))
+        SettingsRow("上锁", "Lock", if (lockEnabled) "⊙" else "○", toggleLock)
+        Spacer(Modifier.height(45.dp))
+        SettingsRow("带走", "Take Away", "↗") { exporting = true }
+        SettingsRow("带回", "Bring Back", "↙") { picker.launch(arrayOf("application/json")) }
+        Spacer(Modifier.height(90.dp))
+        SettingsRow("抹去一切", "Erase Everything", "") { showErase = true }
+        Spacer(Modifier.height(90.dp))
+        QuietText("这里发生的一切，只属于你。\n\nEverything that happens here belongs to you.", 13, Paper.muted)
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+        QuietText("无事发生 · $version", 12, Paper.faint, Modifier.padding(top = 32.dp))
+    }
+}
+@Composable private fun SettingsRow(title: String, subtitle: String, symbol: String, click: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = click), horizontalArrangement = Arrangement.SpaceBetween) {
+        Column { QuietText(title, 17); Text(subtitle, fontFamily = Serif, fontStyle = FontStyle.Italic, fontSize = 12.sp, color = Paper.muted) }
+        QuietText(symbol, 19)
     }
 }
 

@@ -1,6 +1,8 @@
 package date.shiverlight.nothinghappened
 
 import date.shiverlight.nothinghappened.core.domain.EventRules
+import date.shiverlight.nothinghappened.core.domain.EventDayProjection
+import date.shiverlight.nothinghappened.core.domain.EmptyChangeText
 import date.shiverlight.nothinghappened.core.model.*
 import kotlinx.serialization.json.Json
 import date.shiverlight.nothinghappened.visualengine.OrganicMath
@@ -61,6 +63,23 @@ class EventRulesTest {
         assertThrows(IllegalArgumentException::class.java) { EventRules.validate(event.copy(timePrecision = TimePrecision.unknown, startedAt = null, endedAt = start.toString())) }
         EventRules.validate(event.copy(timePrecision = TimePrecision.unknown, startedAt = null))
         assertThrows(IllegalArgumentException::class.java) { EventRules.validate(event.copy(startedAt = null)) }
+    }
+    @Test fun crossDayProjectionAndEmptyText() {
+        val start = Instant.parse("2026-12-16T23:18:00Z")
+        val changedAt = Instant.parse("2026-12-18T14:32:00Z")
+        val end = Instant.parse("2026-12-19T09:15:00Z")
+        val initial = EventRules.realtime("private", start, 9)
+        val changed = EventRules.addChange(initial, "", changedAt)
+        val event = EventRules.resolve(changed, EventStatus.unchanged, "", end)
+        val days = (16..19).map { java.time.LocalDate.of(2026, 12, it) }
+        assertEquals(listOf(EventDayProjection.Mark.activity, EventDayProjection.Mark.continuation,
+            EventDayProjection.Mark.activity, EventDayProjection.Mark.activity),
+            days.map { EventDayProjection.mark(event, it, java.time.LocalDate.of(2026, 12, 19), java.time.ZoneOffset.UTC) })
+        assertEquals(1, EventDayProjection.gapDays(days[0], days[2]))
+        assertEquals("其间，七天无事发生。", EventDayProjection.gapText(7))
+        val blank = EventChange(id = "00000000-0000-0000-0000-000000000001", timestamp = start.toString())
+        assertEquals("微澜", EmptyChangeText.display(blank))
+        assertNull(blank.content)
     }
     @Test fun sharedFixtureDecodesWithStableSeed() {
         val file = File("../../shared/fixtures/events.json")
